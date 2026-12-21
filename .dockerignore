@@ -1,0 +1,20 @@
+.env
+.git
+.gitignore
+.vscode
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+venv
+.venv
+env
+.pytest_cache
+tests
+*.log
+
+# Runtime data and local configuration
+.env.*
+uploads/
+*.db
+*.db-*
