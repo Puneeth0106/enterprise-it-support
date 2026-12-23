@@ -546,3 +546,9 @@ The application source comes from the Enterprise IT Support Agentic RAG Copilot 
 Local changes preserve existing Pinecone indexes, require an explicit ingestion key, and initialize a fresh audit database during FastAPI startup. A dimension mismatch stops initialization and leaves the index intact. Use a different index name or configure a matching embedding model. New indexes are created with deletion protection; readiness polling stops after 60 seconds, aside from SDK request time.
 
 Run the credential-free checks with `python -m pytest -q` after installing `requirements.txt` and `requirements-dev.txt`. Tests use FastAPI, SQLite and a controlled Pinecone client. Hosted services and the full RAG workflow require separate checks. Run the sample app on a trusted local network until chat access, outbound search, uploads and audit retention have been reviewed.
+
+### Evidence routing checks
+
+Empty private retrieval and empty web evidence always route as weak without calling the evidence grader. Public search uses only nonblank excerpts with HTTP(S) source URLs; unattributed search summaries, unexpected provider payloads and malformed entries are excluded. An insufficient-evidence response clears citations from unsuccessful searches. These checks do not establish factual correctness or prevent private questions from reaching external search. Review outbound query policy before using private employee questions.
+
+Workflow regressions execute the compiled LangGraph with controlled model, retriever and search adapters. They verify empty-evidence stopping and excerpt/citation filtering without live provider calls. Live provider retrieval, model grounding and deployment remain unverified.

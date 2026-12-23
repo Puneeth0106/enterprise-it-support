@@ -1,5 +1,6 @@
 import logging
 from typing import Literal
+from urllib.parse import urlsplit
 from langchain_openai import ChatOpenAI
 from langchain_tavily import TavilySearch
 from langgraph.graph import StateGraph, START, END
@@ -62,6 +63,8 @@ def retrieve_kb(state: AgentState):
     return {"kb_docs": docs, "trace": add_trace(state, f"Private KB retrieval → {len(docs)} chunks")}
 
 def grade_kb(state: AgentState):
+    if not any(d.page_content.strip() for d in state["kb_docs"]):
+        return {"kb_grade": "weak", "trace": add_trace(state, "KB evidence grade → WEAK (empty)")}
     grader = llm().with_structured_output(EvidenceGrade, method="json_mode")
     context = "\n\n".join(f"Source: {d.metadata.get('source','unknown')}\n{d.page_content}" for d in state["kb_docs"])
     grade = grader.invoke(f"""
@@ -80,14 +83,22 @@ def search_web(state: AgentState):
     result = web_search_tool().invoke({"query": state["current_query"]})
     lines, citations = [], []
     if isinstance(result, dict):
-        if result.get("answer"):
-            lines.append("Search answer: " + result["answer"])
-        for item in result.get("results", []):
-            title, url, content = item.get("title", ""), item.get("url", ""), item.get("content", "")
+        items = result.get("results", [])
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            title, url, content = (item.get(key, "") for key in ("title", "url", "content"))
+            if not all(isinstance(value, str) for value in (title, url, content)):
+                continue
+            try:
+                parsed = urlsplit(url)
+                valid = parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+            except ValueError:
+                valid = False
+            if not valid or not content.strip():
+                continue
             lines.append(f"Title: {title}\nURL: {url}\nContent: {content}")
             citations.append({"title": title or url, "url": url, "type": "web"})
-    else:
-        lines.append(str(result))
     return {
         "web_results": "\n\n".join(lines),
         "citations": citations,
@@ -96,6 +107,8 @@ def search_web(state: AgentState):
     }
 
 def grade_web(state: AgentState):
+    if not state["web_results"].strip():
+        return {"web_grade": "weak", "trace": add_trace(state, "Web evidence grade → WEAK (empty)")}
     grader = llm().with_structured_output(EvidenceGrade, method="json_mode")
     grade = grader.invoke(f"""
 Question: {state['question']}
@@ -157,6 +170,7 @@ def insufficient(state: AgentState):
     return {
         "answer": "I couldn't find enough reliable evidence in the company knowledge base or external search to answer confidently. Please contact the IT help desk or provide more details.",
         "source_used": "insufficient_evidence",
+        "citations": [],
         "trace": add_trace(state, "Stopped → insufficient reliable evidence"),
     }
 
