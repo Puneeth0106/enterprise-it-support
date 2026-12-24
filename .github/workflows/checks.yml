@@ -27,3 +27,31 @@ jobs:
       - run: python -m pip check
       - run: python -m pytest -q
       - run: python -m compileall -q app tests
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build runtime image
+        run: docker build -t it-support:check .
+      - name: Start nonroot container with read-only root
+        run: |
+          docker run -d --name it-support-check --read-only --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
+            --tmpfs /var/lib/it-support:rw,noexec,nosuid,size=32m,uid=10001,gid=10001,mode=700 \
+            -p 127.0.0.1:8080:8080 it-support:check
+      - name: Verify real HTTP and persisted startup schema
+        run: |
+          python scripts/runtime_probe.py http://127.0.0.1:8080
+          docker exec it-support-check python -c 'import os, sqlite3; assert os.getuid() == 10001; con = sqlite3.connect(os.environ["AUDIT_DB_PATH"]); assert con.execute("SELECT count(*) FROM query_audit").fetchone() == (0,); con.close()'
+          docker exec it-support-check python -c 'from pathlib import Path; root = Path("/app"); assert not any(root.rglob(".env*")); assert not any(root.rglob("*.db*")); assert not (root / "tests").exists(); assert not (root / ".git").exists()'
+      - name: Container logs
+        if: failure()
+        run: docker logs it-support-check
+      - name: Cleanup
+        if: always()
+        run: docker rm -f it-support-check || true

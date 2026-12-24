@@ -78,6 +78,10 @@ This repository demonstrates each layer.
 
 ## 3. Simple Architecture
 
+![Implemented IT support components](docs/images/architecture.png)
+
+The diagram shows code paths. Live provider behavior has not been verified.
+
 ```text
                    ┌─────────────────────┐
                    │   Employee / User   │
@@ -552,3 +556,37 @@ Run the credential-free checks with `python -m pytest -q` after installing `requ
 Empty private retrieval and empty web evidence always route as weak without calling the evidence grader. Public search uses only nonblank excerpts with HTTP(S) source URLs; unattributed search summaries, unexpected provider payloads and malformed entries are excluded. An insufficient-evidence response clears citations from unsuccessful searches. These checks do not establish factual correctness or prevent private questions from reaching external search. Review outbound query policy before using private employee questions.
 
 Workflow regressions execute the compiled LangGraph with controlled model, retriever and search adapters. They verify empty-evidence stopping and excerpt/citation filtering without live provider calls. Live provider retrieval, model grounding and deployment remain unverified.
+
+
+### Upload and container verification
+
+Uploads use isolated temporary files, read in 64 KiB blocks, with a default
+10 MiB file limit (`MAX_UPLOAD_BYTES`, allowed range 1 through 104857600).
+Staging files are removed after success, rejected input or provider failure.
+Text, Markdown, PDF and DOCX are accepted. Empty text and parse failures return
+422; oversized files return 413; indexing failures return a generic 502.
+Stored source labels use the client basename rather than a removed temporary path.
+Multipart parsing happens before this limit; set ingress body/time/concurrency limits
+before exposing the service. PDF/DOCX expansion and provider writes are not bounded
+by the file byte limit. See [delivery handoff](docs/DELIVERY_HANDOFF.md).
+
+CI runs offline tests on Python 3.11 and 3.13, and builds a Python 3.11 runtime
+image. It starts the image with UID 10001, a read-only root filesystem and no
+provider credentials. Real HTTP health/UI/CSS and disabled-ingestion checks,
+SQLite startup schema and absence of local environment/database files are verified.
+These probes establish startup and asset delivery, not provider readiness.
+
+```bash
+docker build -t it-support:local .
+docker run --rm --name it-support-local --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
+  --tmpfs /var/lib/it-support:rw,noexec,nosuid,size=32m,uid=10001,gid=10001,mode=700 \
+  -p 127.0.0.1:8080:8080 it-support:local
+# In another terminal:
+python scripts/runtime_probe.py http://127.0.0.1:8080
+```
+
+The example state is ephemeral. For durable audit data, mount a writable directory
+owned by UID/GID 10001 at `/var/lib/it-support`. Supply provider and admin settings
+at runtime through your secret manager. No configured environment file is packaged.
